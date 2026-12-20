@@ -83,6 +83,48 @@ private:
   }
 };
 
+// Indexing Datum and bool arrays with an attribute number must use
+// AttrNumberGetAttrOffset() instead of subtracting 1.
+class AttrNumberGetAttrOffset : public ClangTidyCheck {
+public:
+  AttrNumberGetAttrOffset(StringRef Name, ClangTidyContext *Context)
+      : ClangTidyCheck(Name, Context) {}
+
+  void registerMatchers(MatchFinder *Finder) override {
+    Finder->addMatcher(arraySubscriptExpr().bind("subscript"), this);
+  }
+
+  void check(const MatchFinder::MatchResult &Result) override {
+    const auto *Subscript = Result.Nodes.getNodeAs<ArraySubscriptExpr>("subscript");
+
+    // Only real arrays, not pointers
+    const Type *BaseType = Subscript->getBase()->IgnoreParenImpCasts()->getType().getTypePtr();
+    const ArrayType *Array = BaseType->getAsArrayTypeUnsafe();
+    if (!Array)
+      return;
+
+    QualType Element = Array->getElementType().getUnqualifiedType();
+    if (Element.getAsString() != "Datum" && !Element->isBooleanType())
+      return;
+
+    const auto *Sub = dyn_cast<BinaryOperator>(Subscript->getIdx()->IgnoreParens());
+    if (!Sub || Sub->getOpcode() != BO_Sub)
+      return;
+
+    // Skip a subtraction written inside a macro, such as AttrNumberGetAttrOffset() itself
+    if (Sub->getOperatorLoc().isMacroID())
+      return;
+
+    const auto *One = dyn_cast<IntegerLiteral>(Sub->getRHS()->IgnoreParenImpCasts());
+    if (!One || One->getValue() != 1)
+      return;
+
+    diag(Sub->getOperatorLoc(),
+         "use AttrNumberGetAttrOffset() to index Datum and bool arrays",
+         DiagnosticIDs::Error);
+  }
+};
+
 } // namespace TimescaleDBCheck
 
 namespace {
@@ -90,6 +132,7 @@ namespace {
 class TimescaleDBCheckModule : public ClangTidyModule {
 public:
   void addCheckFactories(ClangTidyCheckFactories &CheckFactories) override {
+    CheckFactories.registerCheck<TimescaleDBCheck::AttrNumberGetAttrOffset>("timescaledb-attr-number-get-attr-offset");
     CheckFactories.registerCheck<TimescaleDBCheck::OidIsValid>("timescaledb-oid-is-valid");
     CheckFactories.registerCheck<TimescaleDBCheck::UserSwitch>("timescaledb-user-switch");
   }
