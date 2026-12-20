@@ -14,6 +14,8 @@ pg_ladybug checks for the following patterns:
 
 Checks with the `timescaledb-` prefix check TimescaleDB code:
 
+- `timescaledb-oid-is-valid`: comparing with `InvalidOid` instead of using
+  `OidIsValid()`
 - `timescaledb-user-switch`: switching the user outside the allowed functions,
   and reading the catalog owner outside the allowed functions
 

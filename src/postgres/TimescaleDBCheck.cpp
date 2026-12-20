@@ -1,6 +1,7 @@
 #include "clang/AST/ASTContext.h"
 #include "clang/ASTMatchers/ASTMatchFinder.h"
 #include "clang/Basic/Diagnostic.h"
+#include "clang/Lex/Lexer.h"
 #include "clang-tidy/ClangTidyCheck.h"
 #include "clang-tidy/ClangTidy.h"
 #include "clang-tidy/ClangTidyModule.h"
@@ -44,6 +45,44 @@ public:
   }
 };
 
+// Comparisons with InvalidOid must use OidIsValid() instead.
+class OidIsValid : public ClangTidyCheck {
+public:
+  OidIsValid(StringRef Name, ClangTidyContext *Context)
+      : ClangTidyCheck(Name, Context) {}
+
+  void registerMatchers(MatchFinder *Finder) override {
+    Finder->addMatcher(binaryOperator(hasAnyOperatorName("==", "!=")).bind("cmp"), this);
+  }
+
+  void check(const MatchFinder::MatchResult &Result) override {
+    const auto *Cmp = Result.Nodes.getNodeAs<BinaryOperator>("cmp");
+    const SourceManager &SM = *Result.SourceManager;
+    const LangOptions &LO = Result.Context->getLangOpts();
+
+    // Skip comparisons written inside a macro, such as OidIsValid() itself
+    if (Cmp->getOperatorLoc().isMacroID())
+      return;
+
+    if (isInvalidOid(Cmp->getLHS(), SM, LO) || isInvalidOid(Cmp->getRHS(), SM, LO))
+      diag(Cmp->getOperatorLoc(),
+           "use OidIsValid() instead of comparing with InvalidOid",
+           DiagnosticIDs::Error);
+  }
+
+private:
+  // Whether the expression comes from an expansion of the InvalidOid macro.
+  static bool isInvalidOid(const Expr *E, const SourceManager &SM, const LangOptions &LO) {
+    SourceLocation Loc = E->IgnoreParenImpCasts()->getBeginLoc();
+    while (Loc.isMacroID()) {
+      if (Lexer::getImmediateMacroName(Loc, SM, LO) == "InvalidOid")
+        return true;
+      Loc = SM.getImmediateMacroCallerLoc(Loc);
+    }
+    return false;
+  }
+};
+
 } // namespace TimescaleDBCheck
 
 namespace {
@@ -51,6 +90,7 @@ namespace {
 class TimescaleDBCheckModule : public ClangTidyModule {
 public:
   void addCheckFactories(ClangTidyCheckFactories &CheckFactories) override {
+    CheckFactories.registerCheck<TimescaleDBCheck::OidIsValid>("timescaledb-oid-is-valid");
     CheckFactories.registerCheck<TimescaleDBCheck::UserSwitch>("timescaledb-user-switch");
   }
 };
