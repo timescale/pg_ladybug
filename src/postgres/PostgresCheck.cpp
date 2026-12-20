@@ -152,13 +152,24 @@ private:
    * meant to be added instead. e.g. RelOptInfo->relid (Index) was meant to be added but the code
    * is adding RangeTblEntry->relid (Oid).
    */
+  // A value taken modulo an int fits into an int, whatever the type of the dividend.
+  static bool isModuloByInt(const Expr *expr)
+  {
+    const auto *op = dyn_cast<BinaryOperator>(expr->IgnoreParens());
+    if (!op || op->getOpcode() != BO_Rem)
+      return false;
+
+    QualType divisorType = op->getRHS()->IgnoreParenImpCasts()->getType().getCanonicalType();
+    return divisorType->isSpecificBuiltinType(BuiltinType::Int);
+  }
+
   void verify_bitmapset_member(SourceLocation loc, const std::string functionName, const Expr *arg)
   {
     QualType argType = arg->getType();
 
     if (const ImplicitCastExpr *implicitCast = dyn_cast<ImplicitCastExpr>(arg)) {
       QualType sourceType = implicitCast->getSubExpr()->getType();
-      if (sourceType != argType)
+      if (sourceType != argType && !isModuloByInt(implicitCast->getSubExpr()))
       {
         std::string typeName = sourceType.getAsString();
 
