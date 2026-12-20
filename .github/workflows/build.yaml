@@ -25,7 +25,7 @@ jobs:
 
     - name: build pg_ladybug
       run:  |
-        cmake -S . -B build
+        cmake -S . -B build -DLLVM_ROOT=/usr/lib/llvm-19 -DClang_DIR=/usr/lib/llvm-19/lib/cmake/clang
         make -C build
         sudo make -C build install
 

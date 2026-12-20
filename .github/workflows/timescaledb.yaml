@@ -17,7 +17,9 @@ jobs:
     - name: Install dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install llvm-19 llvm-19-dev clang-19 libclang-19-dev clang-tidy-19 libcurl4-openssl-dev postgresql-server-dev-16
+        sudo apt-get install llvm-19 llvm-19-dev clang-19 libclang-19-dev clang-tidy-19 libcurl4-openssl-dev postgresql-common
+        sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+        sudo apt-get install postgresql-server-dev-18
         sudo ln -sf /usr/bin/clang-tidy-19 /usr/bin/clang-tidy
 
     - name: Checkout pg_ladybug
@@ -31,7 +33,7 @@ jobs:
 
     - name: build pg_ladybug
       run:  |
-        cmake -S . -B build
+        cmake -S . -B build -DLLVM_ROOT=/usr/lib/llvm-19 -DClang_DIR=/usr/lib/llvm-19/lib/cmake/clang
         make -C build
         sudo make -C build install
 
