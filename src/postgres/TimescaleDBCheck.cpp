@@ -219,6 +219,52 @@ private:
   }
 };
 
+// Saving the old memory context from MemoryContextSwitchTo() in a local
+// variable must be followed by switching back to it.
+class MemoryContextSwitchBack : public ClangTidyCheck {
+public:
+  MemoryContextSwitchBack(StringRef Name, ClangTidyContext *Context)
+      : ClangTidyCheck(Name, Context) {}
+
+  void registerMatchers(MatchFinder *Finder) override {
+    auto Switch = ignoringParenImpCasts(
+        callExpr(callee(functionDecl(hasName("MemoryContextSwitchTo")))).bind("switch"));
+    auto Function = hasAncestor(functionDecl(hasBody(compoundStmt().bind("body"))));
+
+    Finder->addMatcher(
+        binaryOperator(isAssignmentOperator(),
+                       hasLHS(ignoringParenImpCasts(
+                           declRefExpr(to(varDecl(hasLocalStorage()).bind("var"))))),
+                       hasRHS(Switch), Function),
+        this);
+    Finder->addMatcher(varDecl(hasLocalStorage(), hasInitializer(Switch), Function).bind("var"),
+                       this);
+  }
+
+  void check(const MatchFinder::MatchResult &Result) override {
+    const auto *Var = Result.Nodes.getNodeAs<VarDecl>("var");
+    const auto *Switch = Result.Nodes.getNodeAs<CallExpr>("switch");
+    const auto *Body = Result.Nodes.getNodeAs<CompoundStmt>("body");
+    const SourceManager &SM = *Result.SourceManager;
+
+    auto Back = match(
+        findAll(callExpr(callee(functionDecl(hasName("MemoryContextSwitchTo"))),
+                         hasArgument(0, ignoringParenImpCasts(
+                                            declRefExpr(to(varDecl(equalsNode(Var)))))))
+                    .bind("back")),
+        *Body, *Result.Context);
+    for (const auto &Node : Back) {
+      const auto *Call = Node.getNodeAs<CallExpr>("back");
+      if (SM.isBeforeInTranslationUnit(Switch->getBeginLoc(), Call->getBeginLoc()))
+        return;
+    }
+
+    diag(Switch->getBeginLoc(), "MemoryContextSwitchTo() without switching back to %0",
+         DiagnosticIDs::Error)
+        << Var;
+  }
+};
+
 } // namespace TimescaleDBCheck
 
 namespace {
@@ -228,6 +274,7 @@ public:
   void addCheckFactories(ClangTidyCheckFactories &CheckFactories) override {
     CheckFactories.registerCheck<TimescaleDBCheck::AttrNumberGetAttrOffset>("timescaledb-attr-number-get-attr-offset");
     CheckFactories.registerCheck<TimescaleDBCheck::HashCreateContext>("timescaledb-hash-create-context");
+    CheckFactories.registerCheck<TimescaleDBCheck::MemoryContextSwitchBack>("timescaledb-memory-context-switch-back");
     CheckFactories.registerCheck<TimescaleDBCheck::OidIsValid>("timescaledb-oid-is-valid");
     CheckFactories.registerCheck<TimescaleDBCheck::UserSwitch>("timescaledb-user-switch");
   }
