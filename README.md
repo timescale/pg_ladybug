@@ -12,6 +12,11 @@ pg_ladybug checks for the following patterns:
 - passing large int into Bitmapset
 - missing assignment for return value of Bitmapset functions
 
+Checks with the `timescaledb-` prefix check TimescaleDB code:
+
+- `timescaledb-user-switch`: switching the user outside the allowed functions,
+  and reading the catalog owner outside the allowed functions
+
 ## Installation
 
 ```

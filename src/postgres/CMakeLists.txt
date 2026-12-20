@@ -5,7 +5,11 @@ target_include_directories(PostgresCheck
         ${CLANG_INCLUDE_DIRS}
         ${LLVM_INCLUDE_DIRS}
 )
-target_sources(PostgresCheck PRIVATE ${CMAKE_CURRENT_LIST_DIR}/PostgresCheck.cpp)
+target_sources(PostgresCheck
+    PRIVATE
+        ${CMAKE_CURRENT_LIST_DIR}/PostgresCheck.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/TimescaleDBCheck.cpp
+)
 
 install(TARGETS PostgresCheck DESTINATION lib)
 
