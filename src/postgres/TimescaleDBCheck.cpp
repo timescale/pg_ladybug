@@ -7,6 +7,9 @@
 #include "clang-tidy/ClangTidyModule.h"
 #include "clang-tidy/ClangTidyModuleRegistry.h"
 
+#include <cctype>
+#include <string>
+
 using namespace clang;
 using namespace clang::tidy;
 using namespace clang::ast_matchers;
@@ -125,6 +128,97 @@ public:
   }
 };
 
+// hash_create must get HASH_CONTEXT, so the hash table does not end up in
+// TopMemoryContext by accident.
+class HashCreateContext : public ClangTidyCheck {
+public:
+  HashCreateContext(StringRef Name, ClangTidyContext *Context)
+      : ClangTidyCheck(Name, Context) {}
+
+  void registerMatchers(MatchFinder *Finder) override {
+    Finder->addMatcher(
+        callExpr(callee(functionDecl(hasName("hash_create"))), argumentCountIs(4)).bind("call"),
+        this);
+  }
+
+  void check(const MatchFinder::MatchResult &Result) override {
+    const auto *Call = Result.Nodes.getNodeAs<CallExpr>("call");
+    ASTContext &Ctx = *Result.Context;
+    const Expr *Flags = Call->getArg(3);
+
+    Expr::EvalResult Value;
+    if (Flags->EvaluateAsInt(Value, Ctx)) {
+      if ((Value.Val.getInt().getZExtValue() & HashContext) != 0)
+        return;
+    } else if (assertedBefore(Call, Flags, Result)) {
+      return;
+    }
+
+    diag(Call->getBeginLoc(), "hash_create without HASH_CONTEXT flag", DiagnosticIDs::Error);
+  }
+
+private:
+  // Value of HASH_CONTEXT in utils/hsearch.h
+  static constexpr uint64_t HashContext = 0x0400;
+
+  // Whether the statement before the call is Assert(<flags> & HASH_CONTEXT).
+  static bool assertedBefore(const CallExpr *Call, const Expr *Flags,
+                             const MatchFinder::MatchResult &Result) {
+    ASTContext &Ctx = *Result.Context;
+    const SourceManager &SM = *Result.SourceManager;
+    const LangOptions &LO = Ctx.getLangOpts();
+
+    // Find the statement in the enclosing block that holds the call
+    DynTypedNode Node = DynTypedNode::create(*Call);
+    const CompoundStmt *Block = nullptr;
+    const Stmt *Holder = nullptr;
+    while (true) {
+      auto Parents = Ctx.getParents(Node);
+      if (Parents.empty())
+        return false;
+      if (const auto *Compound = Parents[0].get<CompoundStmt>()) {
+        Block = Compound;
+        Holder = Node.get<Stmt>();
+        break;
+      }
+      Node = Parents[0];
+    }
+    if (!Holder)
+      return false;
+
+    const Stmt *Prev = nullptr;
+    for (const Stmt *Child : Block->body()) {
+      if (Child == Holder)
+        break;
+      Prev = Child;
+    }
+    if (!Prev || !Prev->getBeginLoc().isMacroID())
+      return false;
+    if (Lexer::getImmediateMacroName(Prev->getBeginLoc(), SM, LO) != "Assert")
+      return false;
+
+    StringRef AssertText = Lexer::getSourceText(
+        SM.getExpansionRange(Prev->getSourceRange()), SM, LO);
+    StringRef FlagsText = Lexer::getSourceText(
+        CharSourceRange::getTokenRange(Flags->getSourceRange()), SM, LO);
+    if (FlagsText.empty())
+      return false;
+
+    std::string Condition = withoutSpaces(AssertText);
+    std::string FlagsName = withoutSpaces(FlagsText);
+    return Condition.find("(" + FlagsName + "&HASH_CONTEXT)") != std::string::npos ||
+           Condition.find("(HASH_CONTEXT&" + FlagsName + ")") != std::string::npos;
+  }
+
+  static std::string withoutSpaces(StringRef Text) {
+    std::string Out;
+    for (char C : Text)
+      if (!isspace(static_cast<unsigned char>(C)))
+        Out += C;
+    return Out;
+  }
+};
+
 } // namespace TimescaleDBCheck
 
 namespace {
@@ -133,6 +227,7 @@ class TimescaleDBCheckModule : public ClangTidyModule {
 public:
   void addCheckFactories(ClangTidyCheckFactories &CheckFactories) override {
     CheckFactories.registerCheck<TimescaleDBCheck::AttrNumberGetAttrOffset>("timescaledb-attr-number-get-attr-offset");
+    CheckFactories.registerCheck<TimescaleDBCheck::HashCreateContext>("timescaledb-hash-create-context");
     CheckFactories.registerCheck<TimescaleDBCheck::OidIsValid>("timescaledb-oid-is-valid");
     CheckFactories.registerCheck<TimescaleDBCheck::UserSwitch>("timescaledb-user-switch");
   }
