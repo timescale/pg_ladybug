@@ -33,3 +33,6 @@ jobs:
       run: |
         clang-tidy --load=/usr/local/lib/libPostgresCheck.so --checks="-*,postgres-*,timescaledb-*" --list-checks | grep -E "postgres-|timescaledb-"
 
+    - name: Run tests
+      run: |
+        ctest --test-dir build --output-on-failure
