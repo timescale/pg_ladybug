@@ -8,19 +8,21 @@ jobs:
   timescaledb:
     runs-on: ubuntu-latest
     env:
-      CC: clang-19
-      CXX: clang++-19
-      LLVM_CONFIG: llvm-config-19
+      CC: clang-23
+      CXX: clang++-23
+      LLVM_CONFIG: llvm-config-23
 
     steps:
 
     - name: Install dependencies
       run: |
+        wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc
+        echo "deb http://apt.llvm.org/$(lsb_release -cs)/ llvm-toolchain-$(lsb_release -cs)-23 main" | sudo tee /etc/apt/sources.list.d/llvm.list
         sudo apt-get update
-        sudo apt-get install llvm-19 llvm-19-dev clang-19 libclang-19-dev clang-tidy-19 libcurl4-openssl-dev postgresql-common
+        sudo apt-get install llvm-23 llvm-23-dev clang-23 libclang-23-dev clang-tidy-23 libcurl4-openssl-dev postgresql-common
         sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
         sudo apt-get install postgresql-server-dev-18
-        sudo ln -sf /usr/bin/clang-tidy-19 /usr/bin/clang-tidy
+        sudo ln -sf /usr/bin/clang-tidy-23 /usr/bin/clang-tidy
 
     - name: Checkout pg_ladybug
       uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -33,7 +35,7 @@ jobs:
 
     - name: build pg_ladybug
       run:  |
-        cmake -S . -B build -DLLVM_ROOT=/usr/lib/llvm-19 -DClang_DIR=/usr/lib/llvm-19/lib/cmake/clang
+        cmake -S . -B build -DLLVM_ROOT=/usr/lib/llvm-23 -DClang_DIR=/usr/lib/llvm-23/lib/cmake/clang
         make -C build
         sudo make -C build install
 
@@ -51,6 +53,6 @@ jobs:
     - name: run clang-tidy
       run: |
         cd timescaledb/build
-        run-clang-tidy-19 -load=/usr/local/lib/libPostgresCheck.so -checks="-*,postgres-*,timescaledb-*" -header-filter='/timescaledb/(src|tsl|test)/' | grep -E '\[(postgres|timescaledb)-|\[clang-diagnostic-error\]' -A2 | tee pg_ladybug.log
+        run-clang-tidy-23 -load=/usr/local/lib/libPostgresCheck.so -checks="-*,postgres-*,timescaledb-*" -header-filter='/timescaledb/(src|tsl|test)/' | grep -E '\[(postgres|timescaledb)-|\[clang-diagnostic-error\]' -A2 | tee pg_ladybug.log
         [ ! -s pg_ladybug.log ]
 

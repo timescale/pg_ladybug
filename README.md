@@ -34,7 +34,7 @@ Checks with the `timescaledb-` prefix check TimescaleDB code:
 ## Installation
 
 ```
-apt-get install llvm-19 llvm-19-dev clang-19 libclang-19-dev clang-tidy-19
+apt-get install llvm-23 llvm-23-dev clang-23 libclang-23-dev clang-tidy-23
 git clone https://github.com/timescale/pg_ladybug
 cd pg_ladybug
 cmake -S . -B build
