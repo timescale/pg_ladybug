@@ -8,24 +8,26 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      CC: clang-19
-      CXX: clang++-19
-      LLVM_CONFIG: llvm-config-19
+      CC: clang-23
+      CXX: clang++-23
+      LLVM_CONFIG: llvm-config-23
 
     steps:
 
     - name: Install dependencies
       run: |
+        wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc
+        echo "deb http://apt.llvm.org/$(lsb_release -cs)/ llvm-toolchain-$(lsb_release -cs)-23 main" | sudo tee /etc/apt/sources.list.d/llvm.list
         sudo apt-get update
-        sudo apt-get install llvm-19 llvm-19-dev clang-19 libclang-19-dev clang-tidy-19
-        sudo ln -sf /usr/bin/clang-tidy-19 /usr/bin/clang-tidy
+        sudo apt-get install llvm-23 llvm-23-dev clang-23 libclang-23-dev clang-tidy-23
+        sudo ln -sf /usr/bin/clang-tidy-23 /usr/bin/clang-tidy
 
     - name: Checkout pg_ladybug
       uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
     - name: build pg_ladybug
       run:  |
-        cmake -S . -B build -DLLVM_ROOT=/usr/lib/llvm-19 -DClang_DIR=/usr/lib/llvm-19/lib/cmake/clang
+        cmake -S . -B build -DLLVM_ROOT=/usr/lib/llvm-23 -DClang_DIR=/usr/lib/llvm-23/lib/cmake/clang
         make -C build
         sudo make -C build install
 
