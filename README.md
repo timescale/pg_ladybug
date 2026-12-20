@@ -16,6 +16,8 @@ Checks with the `timescaledb-` prefix check TimescaleDB code:
 
 - `timescaledb-attr-number-get-attr-offset`: indexing a `Datum` or `bool` array
   with `attno - 1` instead of `AttrNumberGetAttrOffset(attno)`
+- `timescaledb-hash-create-context`: calling `hash_create` without the
+  `HASH_CONTEXT` flag
 - `timescaledb-oid-is-valid`: comparing with `InvalidOid` instead of using
   `OidIsValid()`
 - `timescaledb-user-switch`: switching the user outside the allowed functions,
