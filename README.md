@@ -21,6 +21,8 @@ Checks with the `timescaledb-` prefix check TimescaleDB code:
 - `timescaledb-heap-freetuple`: assigning the result of `heap_form_tuple` to a
   variable without freeing it, returning it, or passing it to
   `HeapTupleGetDatum`
+- `timescaledb-hypertable-cache`: using a hypertable or one of its dimensions
+  from the hypertable cache on a path after `ts_cache_release`
 - `timescaledb-memory-context-switch-back`: saving the old memory context from
   `MemoryContextSwitchTo` in a local variable without switching back to it
 - `timescaledb-namedata`: `char[NAMEDATALEN]` struct fields, `strlcpy` or

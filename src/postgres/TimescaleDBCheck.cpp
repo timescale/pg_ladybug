@@ -1,5 +1,6 @@
 #include "clang/AST/ASTContext.h"
 #include "clang/ASTMatchers/ASTMatchFinder.h"
+#include "clang/Analysis/CFG.h"
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Lex/Lexer.h"
 #include "clang-tidy/ClangTidyCheck.h"
@@ -8,7 +9,10 @@
 #include "clang-tidy/ClangTidyModuleRegistry.h"
 
 #include <cctype>
+#include <map>
+#include <set>
 #include <string>
+#include <vector>
 
 using namespace clang;
 using namespace clang::tidy;
@@ -391,6 +395,153 @@ private:
   }
 };
 
+// Hypertables and their dimensions from the hypertable cache must not be used
+// on any path after the cache is released.
+class HypertableCache : public ClangTidyCheck {
+public:
+  HypertableCache(StringRef Name, ClangTidyContext *Context)
+      : ClangTidyCheck(Name, Context) {}
+
+  void registerMatchers(MatchFinder *Finder) override {
+    Finder->addMatcher(
+        functionDecl(isDefinition(),
+                     hasBody(hasDescendant(callExpr(callee(functionDecl(hasName("ts_cache_release")))))))
+            .bind("func"),
+        this);
+  }
+
+  void check(const MatchFinder::MatchResult &Result) override {
+    const auto *Func = Result.Nodes.getNodeAs<FunctionDecl>("func");
+    ASTContext &Ctx = *Result.Context;
+    const Stmt *Body = Func->getBody();
+
+    // Map each tracked variable to the cache it came from
+    std::map<const VarDecl *, const VarDecl *> Tracked;
+    auto CacheVar = ignoringParenImpCasts(declRefExpr(to(varDecl().bind("cache"))));
+    auto Lookup = callExpr(anyOf(
+        allOf(callee(functionDecl(hasAnyName("ts_hypertable_cache_get_entry",
+                                             "ts_hypertable_cache_get_entry_rv",
+                                             "ts_hypertable_cache_get_entry_with_table",
+                                             "ts_hypertable_cache_get_entry_by_id"))),
+              hasArgument(0, CacheVar)),
+        allOf(callee(functionDecl(hasName("ts_hypertable_cache_get_cache_and_entry"))),
+              hasArgument(2, unaryOperator(hasOperatorName("&"), hasUnaryOperand(CacheVar))))));
+    collect(Body, Ctx, ignoringParenImpCasts(Lookup), [&](const BoundNodes &N, const VarDecl *Var) {
+      Tracked[Var] = N.getNodeAs<VarDecl>("cache");
+    });
+
+    auto DimLookup = callExpr(
+        callee(functionDecl(hasAnyName("ts_hyperspace_get_dimension", "ts_hyperspace_get_mutable_dimension",
+                                       "ts_hyperspace_get_dimension_by_id", "ts_hyperspace_get_dimension_by_name",
+                                       "ts_hyperspace_get_mutable_dimension_by_name",
+                                       "ts_hyperspace_get_dimension_by_attno"))),
+        hasArgument(0, ignoringParenImpCasts(memberExpr(
+                           member(hasName("space")),
+                           hasObjectExpression(ignoringParenImpCasts(declRefExpr(to(varDecl().bind("ht")))))))));
+    collect(Body, Ctx, ignoringParenImpCasts(DimLookup), [&](const BoundNodes &N, const VarDecl *Var) {
+      auto It = Tracked.find(N.getNodeAs<VarDecl>("ht"));
+      if (It != Tracked.end())
+        Tracked[Var] = It->second;
+    });
+
+    if (Tracked.empty())
+      return;
+
+    CFG::BuildOptions Options;
+    Options.setAllAlwaysAdd();
+    std::unique_ptr<CFG> Graph = CFG::buildCFG(Func, const_cast<Stmt *>(Body), &Ctx, Options);
+    if (!Graph)
+      return;
+
+    // Assignment targets are not uses
+    std::set<const Stmt *> AssignTargets;
+    for (const auto &N : match(findAll(binaryOperator(isAssignmentOperator(),
+                                                      hasLHS(ignoringParenImpCasts(declRefExpr().bind("lhs"))))),
+                               *Body, Ctx))
+      AssignTargets.insert(N.getNodeAs<Stmt>("lhs"));
+
+    std::set<const Stmt *> Reported;
+    for (const CFGBlock *Block : *Graph) {
+      for (size_t I = 0; I < Block->size(); I++) {
+        auto Elem = (*Block)[I].getAs<CFGStmt>();
+        if (!Elem)
+          continue;
+        const auto *Release = dyn_cast<CallExpr>(Elem->getStmt());
+        if (!Release || !isCall(Release, "ts_cache_release") || Release->getNumArgs() != 1)
+          continue;
+        // The cache is passed by address since ts_cache_release() clears it
+        const Expr *Arg = Release->getArg(0)->IgnoreParenImpCasts();
+        if (const auto *AddrOf = dyn_cast<UnaryOperator>(Arg); AddrOf && AddrOf->getOpcode() == UO_AddrOf)
+          Arg = AddrOf->getSubExpr()->IgnoreParenImpCasts();
+        const auto *Ref = dyn_cast<DeclRefExpr>(Arg);
+        if (!Ref)
+          continue;
+        for (const auto &[Var, Cache] : Tracked)
+          if (Cache == Ref->getDecl())
+            walk(Block, I + 1, Var, AssignTargets, Reported);
+      }
+    }
+  }
+
+private:
+  // Call the callback for each variable assigned or initialized from the call
+  template <typename M, typename F>
+  static void collect(const Stmt *Body, ASTContext &Ctx, M Call, F Callback) {
+    for (const auto &N : match(findAll(binaryOperator(isAssignmentOperator(),
+                                                      hasLHS(ignoringParenImpCasts(declRefExpr(
+                                                          to(varDecl(hasLocalStorage()).bind("var"))))),
+                                                      hasRHS(Call))),
+                               *Body, Ctx))
+      Callback(N, N.template getNodeAs<VarDecl>("var"));
+    for (const auto &N :
+         match(findAll(declStmt(forEach(varDecl(hasLocalStorage(), hasInitializer(Call)).bind("var")))), *Body,
+               Ctx))
+      Callback(N, N.template getNodeAs<VarDecl>("var"));
+  }
+
+  static bool isCall(const CallExpr *Call, StringRef Name) {
+    const FunctionDecl *Callee = Call->getDirectCallee();
+    return Callee && Callee->getIdentifier() && Callee->getName() == Name;
+  }
+
+  // Report uses of the variable on paths from the element, until the variable
+  // gets a new value or the path ends.
+  void walk(const CFGBlock *Start, size_t First, const VarDecl *Var, const std::set<const Stmt *> &AssignTargets,
+            std::set<const Stmt *> &Reported) {
+    std::vector<std::pair<const CFGBlock *, size_t>> Work{{Start, First}};
+    std::set<const CFGBlock *> Visited;
+    while (!Work.empty()) {
+      auto [Block, Index] = Work.back();
+      Work.pop_back();
+      bool Ended = false;
+      for (size_t I = Index; I < Block->size() && !Ended; I++) {
+        auto Elem = (*Block)[I].getAs<CFGStmt>();
+        if (!Elem)
+          continue;
+        const Stmt *S = Elem->getStmt();
+        if (const auto *Decl = dyn_cast<DeclStmt>(S)) {
+          for (const auto *D : Decl->decls())
+            Ended |= D == Var;
+        } else if (const auto *Assign = dyn_cast<BinaryOperator>(S)) {
+          const auto *Lhs = dyn_cast<DeclRefExpr>(Assign->getLHS()->IgnoreParenImpCasts());
+          Ended = Assign->isAssignmentOp() && Lhs && Lhs->getDecl() == Var;
+        } else if (const auto *Call = dyn_cast<CallExpr>(S)) {
+          // aclcheck_error() returns only when the check passed
+          Ended = isCall(Call, "aclcheck_error");
+        } else if (const auto *Ref = dyn_cast<DeclRefExpr>(S)) {
+          if (Ref->getDecl() == Var && !AssignTargets.count(Ref) && Reported.insert(Ref).second)
+            diag(Ref->getLocation(), "%0 used after ts_cache_release()", DiagnosticIDs::Error) << Var;
+        }
+      }
+      if (Ended)
+        continue;
+      for (const auto &Succ : Block->succs())
+        if (Succ && Visited.insert(Succ).second)
+          Work.push_back({Succ, 0});
+    }
+  }
+};
+
 } // namespace TimescaleDBCheck
 
 namespace {
@@ -401,6 +552,7 @@ public:
     CheckFactories.registerCheck<TimescaleDBCheck::AttrNumberGetAttrOffset>("timescaledb-attr-number-get-attr-offset");
     CheckFactories.registerCheck<TimescaleDBCheck::HashCreateContext>("timescaledb-hash-create-context");
     CheckFactories.registerCheck<TimescaleDBCheck::HeapFreeTuple>("timescaledb-heap-freetuple");
+    CheckFactories.registerCheck<TimescaleDBCheck::HypertableCache>("timescaledb-hypertable-cache");
     CheckFactories.registerCheck<TimescaleDBCheck::MemoryContextSwitchBack>("timescaledb-memory-context-switch-back");
     CheckFactories.registerCheck<TimescaleDBCheck::NameDataUsage>("timescaledb-namedata");
     CheckFactories.registerCheck<TimescaleDBCheck::OidIsValid>("timescaledb-oid-is-valid");
