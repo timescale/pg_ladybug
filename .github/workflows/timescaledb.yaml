@@ -38,12 +38,12 @@ jobs:
 
     - name: Verify pg_ladybug
       run: |
-        clang-tidy --load /usr/local/lib/libPostgresCheck.so --checks='-*,postgres-*' --list-checks | grep postgres
+        clang-tidy --load /usr/local/lib/libPostgresCheck.so --checks='-*,postgres-*,timescaledb-*' --list-checks | grep -E 'postgres-|timescaledb-'
 
     - name: Configure timescaledb
       run: |
         cd timescaledb
-        ./bootstrap -DCMAKE_BUILD_TYPE=Debug -DLINTER=ON -DCLANG_TIDY_EXTRA_OPTS=",-*,postgres-*;--load=/usr/local/lib/libPostgresCheck.so"
+        ./bootstrap -DCMAKE_BUILD_TYPE=Debug -DLINTER=ON -DCLANG_TIDY_EXTRA_OPTS=",-*,postgres-*,timescaledb-*;--load=/usr/local/lib/libPostgresCheck.so"
 
     - name: Build timescaledb
       run: |

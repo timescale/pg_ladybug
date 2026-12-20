@@ -32,5 +32,5 @@ jobs:
 
     - name: Verify pg_ladybug
       run: |
-        clang-tidy --load=/usr/local/lib/libPostgresCheck.so --checks="-*,postgres-*" --list-checks | grep postgres
+        clang-tidy --load=/usr/local/lib/libPostgresCheck.so --checks="-*,postgres-*,timescaledb-*" --list-checks | grep -E "postgres-|timescaledb-"
 
