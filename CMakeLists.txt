@@ -27,3 +27,4 @@ find_package(Clang REQUIRED CONFIG)
 set_if_not_defined(CMAKE_CXX_STANDARD 20)
 
 add_subdirectory(src)
+add_subdirectory(test)

@@ -57,3 +57,13 @@ Suppressed 2 warnings (2 in non-user code).
 Use -header-filter=.* to display errors from all non-system headers. Use -system-headers to display errors from system headers as well.
 ```
 
+
+## Tests
+
+Each check has a test file in `test/` with the name of the check. A line that
+the check must report ends with a comment `expect: <check name>`. Run the tests
+with:
+
+```
+ctest --test-dir build --output-on-failure
+```
