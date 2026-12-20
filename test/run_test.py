@@ -20,8 +20,9 @@ def main():
     path = Path(test_file).resolve()
     check = path.stem
 
+    source = path.read_text().splitlines()
     expected = set()
-    for lineno, line in enumerate(path.read_text().splitlines(), start=1):
+    for lineno, line in enumerate(source, start=1):
         if f"expect: {check}" in line:
             expected.add(lineno)
 
@@ -33,25 +34,27 @@ def main():
     output = result.stdout + result.stderr
 
     diagnostic = re.compile(
-        r"^(?P<file>.+?):(?P<line>\d+):\d+: (?:error|warning): .* \[(?P<check>[^\]]+)\]$"
+        r"^(?P<file>.+?):(?P<line>\d+):\d+: (?:error|warning): (?P<message>.*) \[(?P<check>[^\]]+)\]$"
     )
-    reported = set()
+    reported = {}
     other = []
     for line in output.splitlines():
         match = diagnostic.match(line)
         if not match:
             continue
         if Path(match["file"]).resolve() == path and match["check"] == check:
-            reported.add(int(match["line"]))
+            reported[int(match["line"])] = match["message"]
         else:
             other.append(line)
 
     failed = False
-    for lineno in sorted(expected - reported):
+    for lineno in sorted(expected - reported.keys()):
         print(f"{path.name}:{lineno}: expected {check}, not reported")
+        print(f"    {source[lineno - 1].strip()}")
         failed = True
-    for lineno in sorted(reported - expected):
-        print(f"{path.name}:{lineno}: {check} reported, not expected")
+    for lineno in sorted(reported.keys() - expected):
+        print(f"{path.name}:{lineno}: reported, not expected: {reported[lineno]}")
+        print(f"    {source[lineno - 1].strip()}")
         failed = True
     for line in other:
         print(f"unexpected diagnostic: {line}")
@@ -61,8 +64,10 @@ def main():
         failed = True
 
     if failed:
-        print("clang-tidy output:")
-        print(output)
+        # Without any finding, clang-tidy itself failed, e.g. to load the plugin
+        if not reported and not other:
+            print("clang-tidy output:")
+            print(output)
         return 1
     print(f"{path.name}: {len(expected)} expected lines reported")
     return 0
