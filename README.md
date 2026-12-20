@@ -18,6 +18,9 @@ Checks with the `timescaledb-` prefix check TimescaleDB code:
   with `attno - 1` instead of `AttrNumberGetAttrOffset(attno)`
 - `timescaledb-hash-create-context`: calling `hash_create` without the
   `HASH_CONTEXT` flag
+- `timescaledb-heap-freetuple`: assigning the result of `heap_form_tuple` to a
+  variable without freeing it, returning it, or passing it to
+  `HeapTupleGetDatum`
 - `timescaledb-memory-context-switch-back`: saving the old memory context from
   `MemoryContextSwitchTo` in a local variable without switching back to it
 - `timescaledb-oid-is-valid`: comparing with `InvalidOid` instead of using

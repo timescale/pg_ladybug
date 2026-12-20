@@ -265,6 +265,53 @@ public:
   }
 };
 
+// A tuple from heap_form_tuple() assigned to a variable must be freed with
+// heap_freetuple(), returned, or passed to HeapTupleGetDatum(). Declarations
+// with an initializer are not checked, like in the Coccinelle rule.
+class HeapFreeTuple : public ClangTidyCheck {
+public:
+  HeapFreeTuple(StringRef Name, ClangTidyContext *Context)
+      : ClangTidyCheck(Name, Context) {}
+
+  void registerMatchers(MatchFinder *Finder) override {
+    auto Form = ignoringParenImpCasts(
+        callExpr(callee(functionDecl(hasName("heap_form_tuple")))).bind("form"));
+    auto Function = hasAncestor(functionDecl(hasBody(compoundStmt().bind("body"))));
+
+    Finder->addMatcher(
+        binaryOperator(isAssignmentOperator(),
+                       hasLHS(ignoringParenImpCasts(declRefExpr(to(varDecl().bind("var"))))),
+                       hasRHS(Form), Function),
+        this);
+  }
+
+  void check(const MatchFinder::MatchResult &Result) override {
+    const auto *Var = Result.Nodes.getNodeAs<VarDecl>("var");
+    const auto *Form = Result.Nodes.getNodeAs<CallExpr>("form");
+    const auto *Body = Result.Nodes.getNodeAs<CompoundStmt>("body");
+    const SourceManager &SM = *Result.SourceManager;
+
+    auto IsVar = ignoringParenImpCasts(declRefExpr(to(varDecl(equalsNode(Var)))));
+    auto Uses = match(
+        findAll(stmt(anyOf(
+                         callExpr(callee(functionDecl(hasAnyName("heap_freetuple",
+                                                                 "HeapTupleGetDatum"))),
+                                  hasArgument(0, IsVar)),
+                         returnStmt(hasReturnValue(IsVar))))
+                    .bind("use")),
+        *Body, *Result.Context);
+    for (const auto &Node : Uses) {
+      const auto *Use = Node.getNodeAs<Stmt>("use");
+      if (SM.isBeforeInTranslationUnit(Form->getBeginLoc(), Use->getBeginLoc()))
+        return;
+    }
+
+    diag(Form->getBeginLoc(), "heap_form_tuple() without heap_freetuple() for %0",
+         DiagnosticIDs::Error)
+        << Var;
+  }
+};
+
 } // namespace TimescaleDBCheck
 
 namespace {
@@ -274,6 +321,7 @@ public:
   void addCheckFactories(ClangTidyCheckFactories &CheckFactories) override {
     CheckFactories.registerCheck<TimescaleDBCheck::AttrNumberGetAttrOffset>("timescaledb-attr-number-get-attr-offset");
     CheckFactories.registerCheck<TimescaleDBCheck::HashCreateContext>("timescaledb-hash-create-context");
+    CheckFactories.registerCheck<TimescaleDBCheck::HeapFreeTuple>("timescaledb-heap-freetuple");
     CheckFactories.registerCheck<TimescaleDBCheck::MemoryContextSwitchBack>("timescaledb-memory-context-switch-back");
     CheckFactories.registerCheck<TimescaleDBCheck::OidIsValid>("timescaledb-oid-is-valid");
     CheckFactories.registerCheck<TimescaleDBCheck::UserSwitch>("timescaledb-user-switch");
