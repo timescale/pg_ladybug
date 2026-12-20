@@ -312,6 +312,85 @@ public:
   }
 };
 
+// Names must use NameData and its helpers instead of plain char arrays.
+class NameDataUsage : public ClangTidyCheck {
+public:
+  NameDataUsage(StringRef Name, ClangTidyContext *Context)
+      : ClangTidyCheck(Name, Context) {}
+
+  void registerMatchers(MatchFinder *Finder) override {
+    Finder->addMatcher(fieldDecl(hasType(constantArrayType(hasElementType(asString("char")))),
+                                 unless(hasParent(recordDecl(hasName("nameData")))))
+                           .bind("field"),
+                       this);
+    Finder->addMatcher(
+        callExpr(callee(functionDecl(hasName("strlcpy"))), argumentCountIs(3),
+                 hasArgument(0, ignoringParenImpCasts(declRefExpr())))
+            .bind("strlcpy"),
+        this);
+    Finder->addMatcher(
+        callExpr(callee(functionDecl(hasName("memcpy"))), argumentCountIs(3)).bind("memcpy"),
+        this);
+    Finder->addMatcher(
+        memberExpr(member(fieldDecl(hasName("data"), hasParent(recordDecl(hasName("nameData"))))))
+            .bind("data"),
+        this);
+  }
+
+  void check(const MatchFinder::MatchResult &Result) override {
+    const SourceManager &SM = *Result.SourceManager;
+    const LangOptions &LO = Result.Context->getLangOpts();
+
+    if (const auto *Field = Result.Nodes.getNodeAs<FieldDecl>("field")) {
+      TypeLoc Loc = Field->getTypeSourceInfo()->getTypeLoc();
+      auto Array = Loc.getAs<ConstantArrayTypeLoc>();
+      if (Array && isNameDataLen(Array.getSizeExpr(), SM, LO))
+        diag(Field->getLocation(), "use NameData instead of char[NAMEDATALEN]",
+             DiagnosticIDs::Error);
+    }
+
+    for (const char *Id : {"strlcpy", "memcpy"}) {
+      const auto *Call = Result.Nodes.getNodeAs<CallExpr>(Id);
+      if (Call && isNameDataLen(Call->getArg(2), SM, LO))
+        diag(Call->getBeginLoc(), "use NameData and namestrcpy() instead of %0 with NAMEDATALEN",
+             DiagnosticIDs::Error)
+            << Id;
+    }
+
+    if (const auto *Member = Result.Nodes.getNodeAs<MemberExpr>("data")) {
+      // Skip a member access written inside a macro, such as NameStr() itself
+      if (!writtenInMacro(Member->getMemberLoc(), SM))
+        diag(Member->getMemberLoc(), "use NameStr() instead of accessing the data member",
+             DiagnosticIDs::Error);
+    }
+  }
+
+private:
+  // Whether the token at the location was written in a macro definition, as
+  // opposed to user code passed to a macro as an argument.
+  static bool writtenInMacro(SourceLocation Loc, const SourceManager &SM) {
+    while (Loc.isMacroID() && SM.isMacroArgExpansion(Loc))
+      Loc = SM.getImmediateSpellingLoc(Loc);
+    return Loc.isMacroID();
+  }
+
+  // Whether the expression is the NAMEDATALEN macro, not an expression using it.
+  static bool isNameDataLen(const Expr *E, const SourceManager &SM, const LangOptions &LO) {
+    if (!E)
+      return false;
+    const auto *Literal = dyn_cast<IntegerLiteral>(E->IgnoreParenImpCasts());
+    if (!Literal)
+      return false;
+    SourceLocation Loc = Literal->getLocation();
+    while (Loc.isMacroID()) {
+      if (Lexer::getImmediateMacroName(Loc, SM, LO) == "NAMEDATALEN")
+        return true;
+      Loc = SM.getImmediateMacroCallerLoc(Loc);
+    }
+    return false;
+  }
+};
+
 } // namespace TimescaleDBCheck
 
 namespace {
@@ -323,6 +402,7 @@ public:
     CheckFactories.registerCheck<TimescaleDBCheck::HashCreateContext>("timescaledb-hash-create-context");
     CheckFactories.registerCheck<TimescaleDBCheck::HeapFreeTuple>("timescaledb-heap-freetuple");
     CheckFactories.registerCheck<TimescaleDBCheck::MemoryContextSwitchBack>("timescaledb-memory-context-switch-back");
+    CheckFactories.registerCheck<TimescaleDBCheck::NameDataUsage>("timescaledb-namedata");
     CheckFactories.registerCheck<TimescaleDBCheck::OidIsValid>("timescaledb-oid-is-valid");
     CheckFactories.registerCheck<TimescaleDBCheck::UserSwitch>("timescaledb-user-switch");
   }

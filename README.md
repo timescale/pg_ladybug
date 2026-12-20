@@ -23,6 +23,9 @@ Checks with the `timescaledb-` prefix check TimescaleDB code:
   `HeapTupleGetDatum`
 - `timescaledb-memory-context-switch-back`: saving the old memory context from
   `MemoryContextSwitchTo` in a local variable without switching back to it
+- `timescaledb-namedata`: `char[NAMEDATALEN]` struct fields, `strlcpy` or
+  `memcpy` with `NAMEDATALEN`, and reading the `data` member of `NameData`
+  instead of using `NameStr()`
 - `timescaledb-oid-is-valid`: comparing with `InvalidOid` instead of using
   `OidIsValid()`
 - `timescaledb-user-switch`: switching the user outside the allowed functions,
