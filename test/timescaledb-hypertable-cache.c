@@ -28,6 +28,9 @@ Hypertable *ts_hypertable_cache_get_entry(Cache *cache, Oid relid, unsigned int 
 Hypertable *ts_hypertable_cache_get_cache_and_entry(Oid relid, unsigned int flags, Cache **cache);
 Hypertable *ts_hypertable_cache_get_entry_by_id(Cache *cache, int id);
 const Dimension *ts_hyperspace_get_dimension(const Hyperspace *hs, int type, int n);
+const Dimension *get_open_dimension_for_hypertable(const Hypertable *ht, int fail_if_not_found);
+const Dimension *cagg_hypertable_dim_supported(void *ht_rte, Hypertable *ht, void *msg, void *detail,
+											   void *hint, int for_rewrites);
 void use(Hypertable *ht);
 void use_dim(const Dimension *dim);
 
@@ -149,4 +152,27 @@ loop_after(Oid relid, int n)
 		hcache = ts_hypertable_cache_pin();
 	}
 	ts_cache_release(&hcache);
+}
+
+void
+open_dimension_after(Oid relid)
+{
+	Cache *hcache = ts_hypertable_cache_pin();
+	Hypertable *ht = ts_hypertable_cache_get_entry(hcache, relid, 0);
+	const Dimension *dim = get_open_dimension_for_hypertable(ht, 1);
+
+	ts_cache_release(&hcache);
+	use_dim(dim); /* expect: timescaledb-hypertable-cache */
+}
+
+void
+cagg_dimension_after(Oid relid)
+{
+	Cache *hcache = ts_hypertable_cache_pin();
+	Hypertable *ht = ts_hypertable_cache_get_entry(hcache, relid, 0);
+	const Dimension *dim;
+
+	dim = cagg_hypertable_dim_supported(0, ht, 0, 0, 0, 0);
+	ts_cache_release(&hcache);
+	use_dim(dim); /* expect: timescaledb-hypertable-cache */
 }
