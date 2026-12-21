@@ -11,6 +11,9 @@ pg_ladybug checks for the following patterns:
 
 - passing large int into Bitmapset
 - missing assignment for return value of Bitmapset functions
+- `postgres-active-snapshot`: committing the transaction with
+  `CommitTransactionCommand` on a path where the snapshot from
+  `PushActiveSnapshot` or `PushCopiedSnapshot` was not popped
 - `postgres-nullable-result`: dereferencing the result of `BackendPidGetProc`,
   `BackendPidGetProcWithLock`, `try_relation_open` or `try_table_open` without
   checking it for NULL first

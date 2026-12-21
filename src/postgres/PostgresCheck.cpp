@@ -1,5 +1,6 @@
 #include "clang/AST/ASTContext.h"
 #include "clang/ASTMatchers/ASTMatchFinder.h"
+#include "clang/Analysis/CFG.h"
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Lex/Lexer.h"
 #include "clang-tidy/ClangTidyCheck.h"
@@ -8,6 +9,9 @@
 #include "clang-tidy/ClangTidyModuleRegistry.h"
 
 #include "NullableResult.h"
+
+#include <set>
+#include <vector>
 
 using namespace clang;
 using namespace clang::tidy;
@@ -264,6 +268,123 @@ public:
                                        "try_relation_open", "try_table_open"}) {}
 };
 
+// A snapshot from PushActiveSnapshot() must be popped before the transaction
+// commits, or the commit warns that the snapshot is still active.
+class ActiveSnapshot : public ClangTidyCheck {
+public:
+  ActiveSnapshot(StringRef Name, ClangTidyContext *Context)
+      : ClangTidyCheck(Name, Context) {}
+
+  void registerMatchers(MatchFinder *Finder) override {
+    Finder->addMatcher(
+        functionDecl(isDefinition(), hasBody(hasDescendant(callExpr(callee(functionDecl(
+                                         hasAnyName("PushActiveSnapshot", "PushCopiedSnapshot")))))))
+            .bind("func"),
+        this);
+  }
+
+  void check(const MatchFinder::MatchResult &Result) override {
+    const auto *Func = Result.Nodes.getNodeAs<FunctionDecl>("func");
+    ASTContext &Ctx = *Result.Context;
+
+    CFG::BuildOptions Options;
+    Options.setAllAlwaysAdd();
+    std::unique_ptr<CFG> Graph =
+        CFG::buildCFG(Func, const_cast<Stmt *>(Func->getBody()), &Ctx, Options);
+    if (!Graph)
+      return;
+
+    for (const CFGBlock *Block : *Graph)
+      for (size_t I = 0; I < Block->size(); I++)
+        if (const CallExpr *Call = callAt(Block, I);
+            Call && (isCall(Call, "PushActiveSnapshot") || isCall(Call, "PushCopiedSnapshot")))
+          walk(Block, I + 1);
+  }
+
+private:
+  std::set<const CallExpr *> Reported;
+
+  static const CallExpr *callAt(const CFGBlock *Block, size_t I) {
+    auto Elem = (*Block)[I].getAs<CFGStmt>();
+    return Elem ? dyn_cast<CallExpr>(Elem->getStmt()) : nullptr;
+  }
+
+  static bool isCall(const CallExpr *Call, StringRef Name) {
+    const FunctionDecl *Callee = Call->getDirectCallee();
+    return Callee && Callee->getIdentifier() && Callee->getName() == Name;
+  }
+
+  static bool callsActiveSnapshotSet(const Stmt *S) {
+    if (!S)
+      return false;
+    if (const auto *Call = dyn_cast<CallExpr>(S); Call && isCall(Call, "ActiveSnapshotSet"))
+      return true;
+    for (const Stmt *Child : S->children())
+      if (callsActiveSnapshotSet(Child))
+        return true;
+    return false;
+  }
+
+  static bool refersToAny(const Stmt *S, const std::set<const VarDecl *> &Vars) {
+    if (!S)
+      return false;
+    if (const auto *Ref = dyn_cast<DeclRefExpr>(S))
+      if (const auto *Var = dyn_cast<VarDecl>(Ref->getDecl()); Var && Vars.count(Var))
+        return true;
+    for (const Stmt *Child : S->children())
+      if (refersToAny(Child, Vars))
+        return true;
+    return false;
+  }
+
+  // Report commits on paths from the push that do not pop the snapshot
+  void walk(const CFGBlock *Start, size_t First) {
+    std::vector<std::pair<const CFGBlock *, size_t>> Work{{Start, First}};
+    std::set<const CFGBlock *> Visited;
+    // Variables assigned after the push, such as a flag that says to pop
+    std::set<const VarDecl *> Assigned;
+    while (!Work.empty()) {
+      auto [Block, Index] = Work.back();
+      Work.pop_back();
+      bool Ended = false;
+      for (size_t I = Index; I < Block->size() && !Ended; I++) {
+        if (auto Elem = (*Block)[I].getAs<CFGStmt>()) {
+          const auto *Op = dyn_cast<BinaryOperator>(Elem->getStmt());
+          const auto *Lhs = Op && Op->isAssignmentOp() ? dyn_cast<DeclRefExpr>(Op->getLHS()->IgnoreParenImpCasts())
+                                                       : nullptr;
+          if (const auto *Var = Lhs ? dyn_cast<VarDecl>(Lhs->getDecl()) : nullptr)
+            Assigned.insert(Var);
+        }
+        const CallExpr *Call = callAt(Block, I);
+        if (!Call)
+          continue;
+        if (isCall(Call, "PopActiveSnapshot")) {
+          Ended = true;
+        } else if (isCall(Call, "CommitTransactionCommand")) {
+          if (Reported.insert(Call).second)
+            diag(Call->getBeginLoc(),
+                 "CommitTransactionCommand() while the snapshot from PushActiveSnapshot() is "
+                 "still active on this path",
+                 DiagnosticIDs::Error);
+          Ended = true;
+        }
+      }
+      if (Ended)
+        continue;
+
+      // Code that checks ActiveSnapshotSet() or a variable set after the
+      // push handles the snapshot itself
+      const Stmt *Cond = Block->getTerminatorCondition();
+      if (callsActiveSnapshotSet(Cond) || refersToAny(Cond, Assigned))
+        continue;
+
+      for (const auto &Succ : Block->succs())
+        if (Succ && Visited.insert(Succ).second)
+          Work.push_back({Succ, 0});
+    }
+  }
+};
+
 } // namespace PostgresCheck
 
 namespace {
@@ -271,6 +392,7 @@ namespace {
 class PostgresCheckModule : public ClangTidyModule {
 public:
   void addCheckFactories(ClangTidyCheckFactories &CheckFactories) override {
+    CheckFactories.registerCheck<PostgresCheck::ActiveSnapshot>("postgres-active-snapshot");
     CheckFactories.registerCheck<PostgresCheck::BitmapsetReturnValueUsed>("postgres-bitmapset-return");
     CheckFactories.registerCheck<PostgresCheck::BitmapsetMemberType>("postgres-bitmapset-member");
     CheckFactories.registerCheck<PostgresCheck::NullableResult>("postgres-nullable-result");
