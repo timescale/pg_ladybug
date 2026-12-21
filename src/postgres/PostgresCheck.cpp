@@ -7,6 +7,8 @@
 #include "clang-tidy/ClangTidyModule.h"
 #include "clang-tidy/ClangTidyModuleRegistry.h"
 
+#include "NullableResult.h"
+
 using namespace clang;
 using namespace clang::tidy;
 using namespace clang::ast_matchers;
@@ -252,6 +254,16 @@ private:
 
 };
 
+// Functions for which NULL is a normal result must have their result checked
+// before it is dereferenced.
+class NullableResult : public NullableCheck::NullableResult {
+public:
+  NullableResult(StringRef Name, ClangTidyContext *Context)
+      : NullableCheck::NullableResult(Name, Context,
+                                      {"BackendPidGetProc", "BackendPidGetProcWithLock",
+                                       "try_relation_open", "try_table_open"}) {}
+};
+
 } // namespace PostgresCheck
 
 namespace {
@@ -261,6 +273,7 @@ public:
   void addCheckFactories(ClangTidyCheckFactories &CheckFactories) override {
     CheckFactories.registerCheck<PostgresCheck::BitmapsetReturnValueUsed>("postgres-bitmapset-return");
     CheckFactories.registerCheck<PostgresCheck::BitmapsetMemberType>("postgres-bitmapset-member");
+    CheckFactories.registerCheck<PostgresCheck::NullableResult>("postgres-nullable-result");
   }
 };
 

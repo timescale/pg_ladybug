@@ -11,6 +11,9 @@ pg_ladybug checks for the following patterns:
 
 - passing large int into Bitmapset
 - missing assignment for return value of Bitmapset functions
+- `postgres-nullable-result`: dereferencing the result of `BackendPidGetProc`,
+  `BackendPidGetProcWithLock`, `try_relation_open` or `try_table_open` without
+  checking it for NULL first
 
 Checks with the `timescaledb-` prefix check TimescaleDB code:
 
@@ -28,6 +31,10 @@ Checks with the `timescaledb-` prefix check TimescaleDB code:
 - `timescaledb-namedata`: `char[NAMEDATALEN]` struct fields, `strlcpy` or
   `memcpy` with `NAMEDATALEN`, and reading the `data` member of `NameData`
   instead of using `NameStr()`
+- `timescaledb-nullable-result`: dereferencing the result of
+  `ts_chunk_get_osm_slice_and_lock`, or of a chunk or hypertable cache lookup
+  that was asked to return NULL for a missing object, without checking it for
+  NULL first
 - `timescaledb-oid-is-valid`: comparing with `InvalidOid` instead of using
   `OidIsValid()`
 - `timescaledb-user-switch`: switching the user outside the allowed functions,

@@ -8,6 +8,8 @@
 #include "clang-tidy/ClangTidyModule.h"
 #include "clang-tidy/ClangTidyModuleRegistry.h"
 
+#include "NullableResult.h"
+
 #include <cctype>
 #include <map>
 #include <set>
@@ -542,6 +544,37 @@ private:
   }
 };
 
+// Lookups for which NULL is a normal result, or a result the arguments ask
+// for, must have their result checked before it is dereferenced.
+class NullableResult : public NullableCheck::NullableResult {
+public:
+  NullableResult(StringRef Name, ClangTidyContext *Context)
+      : NullableCheck::NullableResult(Name, Context,
+                                      {// NULL when the slice does not exist
+                                       "ts_chunk_get_osm_slice_and_lock",
+                                       // NULL only when the arguments ask for it
+                                       "ts_chunk_get_by_id", "ts_chunk_get_by_relid",
+                                       "ts_hypertable_cache_get_entry",
+                                       "ts_hypertable_cache_get_cache_and_entry"}) {}
+
+protected:
+  bool canReturnNull(const CallExpr *Call, ASTContext &Ctx) const override {
+    StringRef Name = Call->getDirectCallee()->getName();
+    if (!Name.starts_with("ts_chunk_get_by_") && !Name.starts_with("ts_hypertable_cache_"))
+      return true;
+
+    unsigned FlagArg = Name == "ts_hypertable_cache_get_entry" ? 2 : 1;
+    if (FlagArg >= Call->getNumArgs())
+      return false;
+    Expr::EvalResult Value;
+    if (!Call->getArg(FlagArg)->EvaluateAsInt(Value, Ctx))
+      return false;
+    uint64_t Flag = Value.Val.getInt().getZExtValue();
+    // CACHE_FLAG_MISSING_OK is 1, or fail_if_not_found is false
+    return Name.starts_with("ts_hypertable_cache_") ? (Flag & 1) != 0 : Flag == 0;
+  }
+};
+
 } // namespace TimescaleDBCheck
 
 namespace {
@@ -555,6 +588,7 @@ public:
     CheckFactories.registerCheck<TimescaleDBCheck::HypertableCache>("timescaledb-hypertable-cache");
     CheckFactories.registerCheck<TimescaleDBCheck::MemoryContextSwitchBack>("timescaledb-memory-context-switch-back");
     CheckFactories.registerCheck<TimescaleDBCheck::NameDataUsage>("timescaledb-namedata");
+    CheckFactories.registerCheck<TimescaleDBCheck::NullableResult>("timescaledb-nullable-result");
     CheckFactories.registerCheck<TimescaleDBCheck::OidIsValid>("timescaledb-oid-is-valid");
     CheckFactories.registerCheck<TimescaleDBCheck::UserSwitch>("timescaledb-user-switch");
   }
