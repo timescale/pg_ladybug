@@ -432,14 +432,17 @@ public:
       Tracked[Var] = N.getNodeAs<VarDecl>("cache");
     });
 
-    auto DimLookup = callExpr(
-        callee(functionDecl(hasAnyName("ts_hyperspace_get_dimension", "ts_hyperspace_get_mutable_dimension",
-                                       "ts_hyperspace_get_dimension_by_id", "ts_hyperspace_get_dimension_by_name",
-                                       "ts_hyperspace_get_mutable_dimension_by_name",
-                                       "ts_hyperspace_get_dimension_by_attno"))),
-        hasArgument(0, ignoringParenImpCasts(memberExpr(
-                           member(hasName("space")),
-                           hasObjectExpression(ignoringParenImpCasts(declRefExpr(to(varDecl().bind("ht")))))))));
+    auto HtVar = ignoringParenImpCasts(declRefExpr(to(varDecl().bind("ht"))));
+    auto DimLookup = callExpr(anyOf(
+        allOf(callee(functionDecl(hasAnyName("ts_hyperspace_get_dimension", "ts_hyperspace_get_mutable_dimension",
+                                             "ts_hyperspace_get_dimension_by_id",
+                                             "ts_hyperspace_get_dimension_by_name",
+                                             "ts_hyperspace_get_mutable_dimension_by_name",
+                                             "ts_hyperspace_get_dimension_by_attno"))),
+              hasArgument(0, ignoringParenImpCasts(
+                                 memberExpr(member(hasName("space")), hasObjectExpression(HtVar))))),
+        allOf(callee(functionDecl(hasName("get_open_dimension_for_hypertable"))), hasArgument(0, HtVar)),
+        allOf(callee(functionDecl(hasName("cagg_hypertable_dim_supported"))), hasArgument(1, HtVar))));
     collect(Body, Ctx, ignoringParenImpCasts(DimLookup), [&](const BoundNodes &N, const VarDecl *Var) {
       auto It = Tracked.find(N.getNodeAs<VarDecl>("ht"));
       if (It != Tracked.end())
