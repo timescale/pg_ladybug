@@ -23,7 +23,7 @@ jobs:
         sudo ln -sf /usr/bin/clang-tidy-23 /usr/bin/clang-tidy
 
     - name: Checkout pg_ladybug
-      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
     - name: build pg_ladybug
       run:  |
