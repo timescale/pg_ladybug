@@ -42,6 +42,8 @@ Checks with the `timescaledb-` prefix check TimescaleDB code:
   `OidIsValid()`
 - `timescaledb-user-switch`: switching the user outside the allowed functions,
   and reading the catalog owner outside the allowed functions
+- `timescaledb-void-cast`: casting the ignored result of a function call to
+  `void`, unless the function is declared with `warn_unused_result`
 
 ## Installation
 
