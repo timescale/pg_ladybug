@@ -578,6 +578,39 @@ protected:
   }
 };
 
+// Ignored call results must not be cast to void.
+class VoidCast : public ClangTidyCheck {
+public:
+  VoidCast(StringRef Name, ClangTidyContext *Context)
+      : ClangTidyCheck(Name, Context) {}
+
+  void registerMatchers(MatchFinder *Finder) override {
+    Finder->addMatcher(
+        cStyleCastExpr(hasDestinationType(voidType()),
+                       hasSourceExpression(ignoringParenImpCasts(callExpr().bind("call"))))
+            .bind("cast"),
+        this);
+  }
+
+  void check(const MatchFinder::MatchResult &Result) override {
+    const auto *Cast = Result.Nodes.getNodeAs<CStyleCastExpr>("cast");
+    const auto *Call = Result.Nodes.getNodeAs<CallExpr>("call");
+
+    // Skip casts written inside a macro
+    if (Cast->getBeginLoc().isMacroID())
+      return;
+
+    // The cast silences the warning for functions that require using the result
+    const FunctionDecl *Callee = Call->getDirectCallee();
+    if (Callee && Callee->hasAttr<WarnUnusedResultAttr>())
+      return;
+
+    diag(Cast->getBeginLoc(),
+         "do not cast the ignored result of a call to void",
+         DiagnosticIDs::Error);
+  }
+};
+
 } // namespace TimescaleDBCheck
 
 namespace {
@@ -594,6 +627,7 @@ public:
     CheckFactories.registerCheck<TimescaleDBCheck::NullableResult>("timescaledb-nullable-result");
     CheckFactories.registerCheck<TimescaleDBCheck::OidIsValid>("timescaledb-oid-is-valid");
     CheckFactories.registerCheck<TimescaleDBCheck::UserSwitch>("timescaledb-user-switch");
+    CheckFactories.registerCheck<TimescaleDBCheck::VoidCast>("timescaledb-void-cast");
   }
 };
 
