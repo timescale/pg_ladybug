@@ -385,6 +385,71 @@ private:
   }
 };
 
+// A ReScanCustomScan function that rescans a child must pass on the changed
+// parameters, since ExecReScan does not do it for the children of a custom scan.
+class CustomScanRescan : public ClangTidyCheck {
+public:
+  CustomScanRescan(StringRef Name, ClangTidyContext *Context)
+      : ClangTidyCheck(Name, Context) {}
+
+  void registerMatchers(MatchFinder *Finder) override {
+    Finder->addMatcher(
+        initListExpr(hasType(hasUnqualifiedDesugaredType(
+                         recordType(hasDeclaration(recordDecl(hasName("CustomExecMethods")))))))
+            .bind("methods"),
+        this);
+    Finder->addMatcher(
+        binaryOperator(hasOperatorName("="),
+                       hasLHS(ignoringParenImpCasts(
+                           memberExpr(member(fieldDecl(hasName("ReScanCustomScan")))))),
+                       hasRHS(expr().bind("assigned"))),
+        this);
+  }
+
+  void check(const MatchFinder::MatchResult &Result) override {
+    if (const auto *Init = Result.Nodes.getNodeAs<InitListExpr>("methods")) {
+      if (!Init->isSemanticForm() && Init->getSemanticForm())
+        Init = Init->getSemanticForm();
+      const RecordDecl *Record = Init->getType()->getAsRecordDecl();
+      if (!Record)
+        return;
+      for (const FieldDecl *Field : Record->fields())
+        if (Field->getName() == "ReScanCustomScan" &&
+            Field->getFieldIndex() < Init->getNumInits())
+          checkFunction(Init->getInit(Field->getFieldIndex()), *Result.Context);
+    }
+    if (const auto *Assigned = Result.Nodes.getNodeAs<Expr>("assigned"))
+      checkFunction(Assigned, *Result.Context);
+  }
+
+private:
+  std::set<const FunctionDecl *> Checked;
+
+  void checkFunction(const Expr *Value, ASTContext &Ctx) {
+    const auto *Ref = dyn_cast<DeclRefExpr>(Value->IgnoreParenCasts());
+    if (!Ref)
+      return;
+    const auto *Func = dyn_cast<FunctionDecl>(Ref->getDecl());
+    const FunctionDecl *Def = nullptr;
+    if (!Func || !Func->hasBody(Def) || !Checked.insert(Def).second)
+      return;
+
+    auto callTo = [&](StringRef Name) {
+      return match(findAll(callExpr(callee(functionDecl(hasName(Name)))).bind("call")),
+                   *Def->getBody(), Ctx);
+    };
+    auto Rescans = callTo("ExecReScan");
+    if (Rescans.empty() || !callTo("UpdateChangedParamSet").empty())
+      return;
+
+    diag(Rescans.front().getNodeAs<CallExpr>("call")->getBeginLoc(),
+         "%0 rescans a child without passing the changed parameters to it with "
+         "UpdateChangedParamSet()",
+         DiagnosticIDs::Error)
+        << Def;
+  }
+};
+
 } // namespace PostgresCheck
 
 namespace {
@@ -395,6 +460,7 @@ public:
     CheckFactories.registerCheck<PostgresCheck::ActiveSnapshot>("postgres-active-snapshot");
     CheckFactories.registerCheck<PostgresCheck::BitmapsetReturnValueUsed>("postgres-bitmapset-return");
     CheckFactories.registerCheck<PostgresCheck::BitmapsetMemberType>("postgres-bitmapset-member");
+    CheckFactories.registerCheck<PostgresCheck::CustomScanRescan>("postgres-custom-scan-rescan");
     CheckFactories.registerCheck<PostgresCheck::NullableResult>("postgres-nullable-result");
   }
 };
